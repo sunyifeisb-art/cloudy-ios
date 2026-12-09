@@ -1,0 +1,75 @@
+# iOS builds (iPhone and iPad, one universal .ipa). The .ipa carries no
+# provisioning profile and an ad-hoc signature: the installer signs it again
+# with the account it has (Sideloadly, AltStore, or Xcode's free account).
+# Triggered by hand, or on v* tags when a release exists; it uploads the .ipa
+# as a run artifact and, on a tag, to that tag's release.
+name: iOS
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: iOS
+    # Intel macOS, not macos-latest: that label is arm64 now, and this
+    # account is not given arm64 runners ("The configuration
+    # 'macos-14-arm64-us-default' is not supported"). macos-15-intel is the
+    # one with an Xcode and an iPhoneOS SDK: 16.4, SDK 18.5.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Show the Xcode in use
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build the .ipa
+        run: go tool mygo build -platform ios -ios-unsigned
+      - name: Collect the .ipa
+        id: ipa
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version mygo.json)"
+          slug="$(jq -r .slug mygo.json)"
+          out="$(jq -r '.out // "dist"' mygo.json)"
+          src="$out/ios-arm64/${slug}-${version}.ipa"
+          test -f "$src"
+          dest="$RUNNER_TEMP/Cloudy-${version}-ios.ipa"
+          cp "$src" "$dest"
+          echo "path=$dest" >> "$GITHUB_OUTPUT"
+          ls -lh "$dest"
+      - name: Keep the .ipa
+        uses: actions/upload-artifact@v5
+        with:
+          name: cloudy-ios-ipa
+          path: ${{ steps.ipa.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
+      - name: Attach it to the release, on a tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          for _ in $(seq 1 18); do
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${{ steps.ipa.outputs.path }}"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Release $tag does not exist; the .ipa is in this run's artifacts." >&2
