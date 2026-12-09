@@ -68,6 +68,13 @@ func (a *app) view(c *ui.Context) {
 	root := ui.Box(c).Fill()
 	npOpen, npSettled := a.npState(c)
 	a.npK = a.npProgress(root, npOpen)
+	if a.npK > 0 {
+		// Now Playing fills the window, the status bar's band and the home
+		// indicator's too. Its own view cannot reach past what the root keeps
+		// clear of, but the root's background is painted there, and a phone
+		// showed the window's white through them.
+		c.Root().Background(ui.Hex("#0b0b0d"))
+	}
 	foreground := float32(1)
 	background := float32(1)
 	if a.settings.GlobalGlass {
